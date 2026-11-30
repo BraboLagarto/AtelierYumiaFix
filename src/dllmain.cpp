@@ -1,4 +1,4 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "helper.hpp"
 
 #include <spdlog/spdlog.h>
@@ -13,7 +13,7 @@ HMODULE thisModule;
 
 // Fix details
 std::string sFixName = "AtelierYumiaFix";
-std::string sFixVersion = "0.0.5";
+std::string sFixVersion = "0.0.6";
 std::filesystem::path sFixPath;
 
 // Ini
@@ -45,7 +45,6 @@ bool bFixHUD;
 float fGameplayFOVMulti;
 float fBattleFOVMulti;
 bool bIntroSkip;
-bool bDisablePhotoModeRestrict;
 float fAnimationDistance;
 
 // Variables
@@ -170,7 +169,6 @@ void Configuration()
     inipp::get_value(ini.sections["FOV"], "Gameplay", fGameplayFOVMulti);
     inipp::get_value(ini.sections["FOV"], "Battle", fBattleFOVMulti);
     inipp::get_value(ini.sections["Intro Skip"], "Enabled", bIntroSkip);
-    inipp::get_value(ini.sections["Disable Photo Mode Restriction"], "Enabled", bDisablePhotoModeRestrict);
     inipp::get_value(ini.sections["LOD Tweaks"], "Animation Distance", fAnimationDistance);
 
     // Clamp settings
@@ -186,7 +184,6 @@ void Configuration()
     spdlog_confparse(fGameplayFOVMulti);
     spdlog_confparse(fBattleFOVMulti);
     spdlog_confparse(bIntroSkip);
-    spdlog_confparse(bDisablePhotoModeRestrict);
     spdlog_confparse(fAnimationDistance);
 
     spdlog::info("----------");
@@ -299,7 +296,12 @@ void IntroSkip()
     {
         // Skip logos/autosave dialog/attract movie
         std::uint8_t* IntroLogosScanResult = Memory::PatternScan(exeModule, "48 ?? ?? 83 ?? 02 76 ?? C6 ?? ?? ?? ?? ?? 01 33 ?? 48 83 ?? ??");
-        std::uint8_t* AutosaveDialogScanResult = Memory::PatternScan(exeModule, "84 ?? 0F 84 ?? ?? ?? ?? 83 ?? ?? ?? ?? ?? 00 74 ?? 83 ?? ?? ?? ?? ?? 00 74 ?? 48 8B ?? ?? ?? ?? ??");
+        // Autosave dialog: older builds use "je rel32" (0F 84 ?? ?? ?? ??) after the test, v170 uses "je rel8" (74 ??).
+        std::uint8_t* AutosaveDialogScanResult = Memory::MultiPatternScan(exeModule,
+            {
+                "84 ?? 0F 84 ?? ?? ?? ?? 83 ?? ?? ?? ?? ?? 00 74 ?? 83 ?? ?? ?? ?? ?? 00 74 ?? 48 8B ?? ?? ?? ?? ??",
+                "84 ?? 74 ?? 83 ?? ?? ?? ?? ?? 00 74 ?? 83 ?? ?? ?? ?? ?? 00 74 ?? 48 8B ?? ?? ?? ?? ??"
+            });
         std::uint8_t* AttractMovieScanResult = Memory::PatternScan(exeModule, "33 ?? 84 ?? 75 ?? E8 ?? ?? ?? ?? 4C 8D ?? ?? ?? 48 89 ?? ?? ?? 41 ?? ?? ?? ?? ?? 48 89 ?? ?? ??");
         if (IntroLogosScanResult && AutosaveDialogScanResult && AttractMovieScanResult) {
             spdlog::info("Intro Skip: Logos: Address is {:s}+{:x}", sExeName.c_str(), IntroLogosScanResult - (std::uint8_t*)exeModule);
@@ -332,7 +334,10 @@ void IntroSkip()
                 });
         }
         else {
-            spdlog::error("Intro Skip: Pattern scan(s) failed.");
+            spdlog::error("Intro Skip: Pattern scan(s) failed. Logos: {}, Autosave Dialog: {}, Attract Movie: {}.",
+                IntroLogosScanResult ? "found" : "NOT found",
+                AutosaveDialogScanResult ? "found" : "NOT found",
+                AttractMovieScanResult ? "found" : "NOT found");
         }
     }
 }
@@ -502,20 +507,6 @@ void HUD()
 
 void Graphics()
 {
-    if (bDisablePhotoModeRestrict) 
-    {
-        // Disable photo mode restriction
-        std::uint8_t* PhotoModeRestrictionScanResult = Memory::PatternScan(exeModule, "0F ?? ?? 48 8B ?? ?? ?? ?? ?? ?? 88 ?? ?? ?? ?? ?? EB ?? C6 ?? ?? ?? ?? ?? 00");
-        if (PhotoModeRestrictionScanResult) { 
-            spdlog::info("Graphics: Photo Mode Restriction: Address is {:s}+{:x}", sExeName.c_str(), PhotoModeRestrictionScanResult - (std::uint8_t*)exeModule);
-            Memory::PatchBytes(PhotoModeRestrictionScanResult, "\xB0\x00\x90", 3); // cmova eax,esi -> mov al, 0 to never hide the character model
-            spdlog::info("Graphics: Photo Mode Restriction: Patched instruction."); 
-        }
-        else {
-            spdlog::error("Graphics: Photo Mode Restriction: Pattern scan failed.");
-        }
-    }
-   
     if (fAnimationDistance != 1.00f)
     {
         // Animation distance
